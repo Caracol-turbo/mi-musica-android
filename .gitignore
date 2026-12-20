@@ -1,0 +1,23 @@
+# ---- Gradle / Android ----
+.gradle/
+.kotlin/
+build/
+*/build/
+local.properties
+*.iml
+.idea/
+.cxx/
+captures/
+.externalNativeBuild/
+
+# Artefactos de compilación
+*.apk
+*.aab
+*.dex
+*.class
+
+# ---- Sistema / editores ----
+.DS_Store
+Thumbs.db
+*.swp
+*~
