@@ -1,5 +1,6 @@
 package es.mimusica.client.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -234,6 +236,16 @@ private fun SyncedLyrics(
     // remember(lines): al cambiar de pista se reinician las medidas (nada de alturas obsoletas)
     val lineH = remember(lines) { mutableStateMapOf<Int, Int>() }
     var initialDone by remember(lines) { mutableStateOf(false) }
+    var selfAnimating by remember { mutableStateOf(false) }
+    var lastUserScroll by remember(lines) { mutableStateOf(0L) }   // ms del reloj monótono
+
+    // marca el momento en que el usuario desliza con el dedo (nuestras
+    // animaciones no cuentan) para darle 8 s de tregua antes de volver a centrar
+    LaunchedEffect(Unit) {
+        snapshotFlow { scrollState.isScrollInProgress }.collect { active ->
+            if (active && !selfAnimating) lastUserScroll = SystemClock.elapsedRealtime()
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val viewportH = constraints.maxHeight
@@ -241,15 +253,22 @@ private fun SyncedLyrics(
 
         LaunchedEffect(activeIdx, lineH.size) {
             if (lineH.size < lines.size || activeIdx < 0) return@LaunchedEffect  // espera a medir todas
-            if (scrollState.isScrollInProgress) return@LaunchedEffect            // el usuario hojea: no arrastrar
+            if (scrollState.isScrollInProgress) return@LaunchedEffect            // el usuario desliza ahora
+            val since = SystemClock.elapsedRealtime() - lastUserScroll
+            if (lastUserScroll != 0L && since < 8_000L) return@LaunchedEffect    // acaba de hojear: no arrastrar
             var y = topPad
             for (i in 0 until activeIdx) y += lineH[i] ?: 0
             val target = (y + (lineH[activeIdx] ?: 0) / 2 - viewportH / 2).coerceAtLeast(0)
-            if (!initialDone) {
-                initialDone = true
-                scrollState.scrollTo(target)                    // al abrir: situar al instante
-            } else if (target != scrollState.value) {
-                scrollState.animateScrollTo(target)             // durante la reproducción: suave
+            selfAnimating = true
+            try {
+                if (!initialDone) {
+                    initialDone = true
+                    scrollState.scrollTo(target)                    // al abrir: situar al instante
+                } else if (target != scrollState.value) {
+                    scrollState.animateScrollTo(target)             // durante la reproducción: suave
+                }
+            } finally {
+                selfAnimating = false
             }
         }
 
@@ -279,12 +298,16 @@ private fun SyncedLyrics(
                             .then(if (active) Modifier.background(BrandGradient) else Modifier),
                     )
                     Spacer(Modifier.width(12.dp))
+                    // OJO: métricas idénticas activas/inactivas. Cambiar fontSize,
+                    // lineHeight o fontWeight re-ajustaba el texto en cada línea y
+                    // todo el bloque "se subía solo" con los cambios de línea.
+                    // El énfasis va por color + barrita de acento, sin reflow.
                     Text(
                         text = line.text.ifBlank { " " },
                         color = if (active) Color.White else TextDim.copy(alpha = 0.5f),
-                        fontSize = if (active) 20.sp else 17.sp,
-                        lineHeight = if (active) 28.sp else 24.sp,
-                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        fontSize = 18.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
                     )
                 }
