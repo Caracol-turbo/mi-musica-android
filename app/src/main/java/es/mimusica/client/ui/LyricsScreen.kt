@@ -1,0 +1,280 @@
+package es.mimusica.client.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import es.mimusica.client.data.ApiClient
+import es.mimusica.client.data.Lyrics
+import es.mimusica.client.data.LyricLine
+import es.mimusica.client.data.parseLrc
+import es.mimusica.client.player.PlayerManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Estado de la carga de la letra (GET /api/lyrics/<id> vía el servicio). */
+private sealed interface LyricsUi {
+    data object Loading : LyricsUi
+    data class Ready(val lyrics: Lyrics) : LyricsUi
+    data class Error(val msg: String) : LyricsUi
+}
+
+/**
+ * Letra a pantalla completa, estilo Spotify: las líneas sincronizadas se
+ * resaltan siguiendo la reproducción y se auto-centran; tocar una línea salta
+ * a ese punto. La letra la aporta el servicio (delega en LRCLIB y la cachea).
+ */
+@Composable
+fun LyricsScreen(
+    base: String,
+    trackId: String,
+    title: String?,
+    artist: String?,
+    coverUrl: String?,
+    onClose: () -> Unit,
+) {
+    BackHandler(onBack = onClose)
+
+    val playerState by PlayerManager.state.collectAsStateWithLifecycle()
+
+    // ---- carga (se repite al cambiar de pista o al reintentar)
+    var reload by remember { mutableIntStateOf(0) }
+    var ui by remember(trackId, base) { mutableStateOf<LyricsUi>(LyricsUi.Loading) }
+    LaunchedEffect(trackId, base, reload) {
+        ui = LyricsUi.Loading
+        ui = withContext(Dispatchers.IO) {
+            try {
+                LyricsUi.Ready(ApiClient.fetchLyrics(base, trackId))
+            } catch (e: Exception) {
+                LyricsUi.Error(e.localizedMessage ?: "Error de conexión con el servicio")
+            }
+        }
+    }
+
+    val ready = (ui as? LyricsUi.Ready)?.lyrics
+    val lines = remember(ready) { ready?.synced?.let { parseLrc(it) }?.takeIf { it.isNotEmpty() } }
+    val plain = remember(ready) { ready?.plain }
+
+    // ---- línea activa según la posición del reproductor
+    val positionMs = playerState.positionMs
+    val activeIdx = remember(lines, positionMs) {
+        if (lines == null) -1 else {
+            var idx = -1
+            val pos = positionMs + 250
+            for (i in lines.indices) if (lines[i].timeMs <= pos) idx = i else break
+            idx
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .background(Brush.verticalGradient(listOf(BgElev, Bg))),
+    ) {
+        // la portada como fondo sutil
+        if (coverUrl != null) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().alpha(0.09f),
+            )
+        }
+
+        Column(Modifier.fillMaxSize()) {
+            // cabecera: cerrar + título + mini portada
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, start = 6.dp, end = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, "Cerrar letra", tint = TextMain, modifier = Modifier.size(30.dp))
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    Text(
+                        "LETRA",
+                        color = TextDim,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                    )
+                    Text(
+                        title ?: "—",
+                        color = TextMain,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                CoverArt(coverUrl, modifier = Modifier.size(34.dp), shape = RoundedCornerShape(7.dp), iconSize = 15)
+            }
+
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    ui is LyricsUi.Loading -> CenteredStatus {
+                        CircularProgressIndicator(color = Accent, strokeWidth = 2.5.dp)
+                        Spacer(Modifier.height(14.dp))
+                        Text("Buscando letra…", color = TextDim, fontSize = 13.sp)
+                    }
+                    ui is LyricsUi.Error -> CenteredStatus {
+                        Text("📡", fontSize = 40.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            (ui as LyricsUi.Error).msg,
+                            color = TextDim,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        GhostPillButton(text = "Reintentar", onClick = { reload++ })
+                    }
+                    ready != null && lines == null && plain == null -> CenteredStatus {
+                        Text("🎤", fontSize = 40.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Text("Sin letra disponible", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (ready.instrumental) "Esta pista es instrumental."
+                            else "El servicio no encontró letra para esta pista (LRCLIB).",
+                            color = TextDim,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    lines != null -> SyncedLyrics(lines, activeIdx) { PlayerManager.seekTo(it) }
+                    plain != null -> PlainLyrics(plain)
+                    else -> CenteredStatus { }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CenteredStatus(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(36.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content,
+    )
+}
+
+/** Letra sincronizada: resalta la línea actual y la centra en pantalla. */
+@Composable
+private fun SyncedLyrics(
+    lines: List<LyricLine>,
+    activeIdx: Int,
+    onSeek: (Long) -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val lineH = remember { mutableStateMapOf<Int, Int>() }     // índice -> altura (estable al hacer scroll)
+    var initialDone by remember { mutableStateOf(false) }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val viewportH = constraints.maxHeight
+        val topPad = (viewportH * 0.36f).toInt().coerceAtLeast(0)
+
+        LaunchedEffect(activeIdx, lineH.size) {
+            if (lineH.size < lines.size || activeIdx < 0) return@LaunchedEffect  // espera a medir todas
+            var y = topPad
+            for (i in 0 until activeIdx) y += lineH[i] ?: 0
+            val target = (y + (lineH[activeIdx] ?: 0) / 2 - viewportH / 2).coerceAtLeast(0)
+            if (!initialDone) {
+                initialDone = true
+                scrollState.scrollTo(target)                    // al abrir: situar al instante
+            } else if (target != scrollState.value) {
+                scrollState.animateScrollTo(target)             // durante la reproducción: suave
+            }
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 26.dp),
+        ) {
+            Spacer(Modifier.height(topPad.dp))
+            lines.forEachIndexed { i, line ->
+                val active = i == activeIdx
+                Text(
+                    text = line.text.ifBlank { " " },
+                    color = if (active) Color.White else TextDim.copy(alpha = 0.5f),
+                    fontSize = if (active) 20.sp else 17.sp,
+                    lineHeight = if (active) 28.sp else 24.sp,
+                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords -> lineH[i] = coords.size.height }
+                        .clickable { onSeek(line.timeMs) }
+                        .padding(vertical = 7.dp),
+                )
+            }
+            Spacer(Modifier.height((viewportH * 0.5f).toInt().coerceAtLeast(0).dp))
+        }
+    }
+}
+
+/** Letra sin sincronizar (texto plano). */
+@Composable
+private fun PlainLyrics(text: String) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 30.dp),
+    ) {
+        Spacer(Modifier.height(26.dp))
+        Text(text, color = TextDim.copy(alpha = 0.85f), fontSize = 14.5.sp, lineHeight = 25.sp)
+        Spacer(Modifier.height(90.dp))
+    }
+}

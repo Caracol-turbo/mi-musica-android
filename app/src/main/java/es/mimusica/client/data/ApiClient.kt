@@ -39,6 +39,18 @@ object ApiClient {
     }
 
     /**
+     * Letra de una pista: GET /api/lyrics/<id>. El servicio delega en LRCLIB
+     * y cachea el resultado en disco, así que cada pista se consulta una vez.
+     */
+    fun fetchLyrics(baseUrl: String, trackId: String): Lyrics {
+        val encoded = trackId.trimStart('/').split("/").joinToString("/") { Uri.encode(it) }
+        val req = Request.Builder().url("${baseUrl.trimEnd('/')}/api/lyrics/$encoded").get().build()
+        http.newCall(req).execute().use { resp ->
+            return parseLyrics(resp.code, resp.body?.string() ?: "")
+        }
+    }
+
+    /**
      * URL absoluta para una ruta relativa de la API, codificando cada segmento
      * de ruta (espacios, acentos, …). Ya devuelve la URL si es absoluta.
      */

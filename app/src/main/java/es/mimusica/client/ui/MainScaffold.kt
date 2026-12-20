@@ -63,6 +63,7 @@ fun MainScaffold(vm: MusicaViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var detail by rememberSaveable { mutableStateOf<DetailRoute?>(null) }
     var showFullPlayer by rememberSaveable { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
 
     // portada de la pista actual (buscada en la biblioteca)
     val libTracks by vm.lib.collectAsStateWithLifecycle()
@@ -162,7 +163,20 @@ fun MainScaffold(vm: MusicaViewModel) {
             base = base,
             state = playerState,
             coverUrl = currentCover,
-            onClose = { showFullPlayer = false },
+            onLyrics = { showLyrics = true },
+            onClose = { showFullPlayer = false; showLyrics = false },
+        )
+    }
+
+    val curId = playerState.currentId
+    if (showLyrics && curId != null) {
+        LyricsScreen(
+            base = base,
+            trackId = curId,
+            title = playerState.currentTitle,
+            artist = playerState.currentArtist,
+            coverUrl = currentCover,
+            onClose = { showLyrics = false },
         )
     }
 }

@@ -156,6 +156,64 @@ fun formatMs(ms: Long): String {
 
 // ---------------------------------------------------------------- parsing
 
+// ---------------------------------------------------------------- letras
+
+/** Letra de una pista (GET /api/lyrics/<id>, servida por el servicio). */
+data class Lyrics(
+    val synced: String? = null,       // LRC con marcas de tiempo [mm:ss.xx]
+    val plain: String? = null,        // letra plana (sin tiempos)
+    val instrumental: Boolean = false,
+    val miss: Boolean = false,        // el servicio confirma que no hay letra
+    val error: String? = null,        // error del servicio o de red
+)
+
+/** Una línea de letra LRC con su instante en milisegundos. */
+data class LyricLine(val timeMs: Long, val text: String)
+
+private val LRC_TIME_RE = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]""")
+
+private fun JSONObject.optStringOrNull(name: String): String? =
+    if (isNull(name)) null else optString(name).ifBlank { null }
+
+/** Convierte la respuesta JSON del servicio (con su código HTTP) en [Lyrics]. */
+fun parseLyrics(httpCode: Int, json: String): Lyrics {
+    if (httpCode == 404) return Lyrics(miss = true)
+    if (httpCode !in 200..299) return Lyrics(error = "El servidor respondió HTTP $httpCode")
+    return try {
+        val o = JSONObject(json)
+        val err = o.optStringOrNull("error")
+        when {
+            err != null -> Lyrics(error = err)
+            o.optBoolean("miss") -> Lyrics(miss = true)
+            else -> Lyrics(
+                synced = o.optStringOrNull("synced"),
+                plain = o.optStringOrNull("plain"),
+                instrumental = o.optBoolean("instrumental"),
+            )
+        }
+    } catch (e: Exception) {
+        Lyrics(error = "Respuesta no válida del servidor")
+    }
+}
+
+/** Parsea texto LRC ([mm:ss.xx] por línea, admite varios por línea) a líneas. */
+fun parseLrc(text: String): List<LyricLine> {
+    val out = ArrayList<LyricLine>()
+    for (raw in text.lines()) {
+        val times = LRC_TIME_RE.findAll(raw).map { m ->
+            val frac = m.groupValues[3]
+            val ms = if (frac.isNotEmpty()) (frac + "00").take(3).toInt() else 0
+            (m.groupValues[1].toInt() * 60 + m.groupValues[2].toInt()) * 1000L + ms
+        }.toList()
+        if (times.isEmpty()) continue
+        val txt = LRC_TIME_RE.replace(raw, "").trim()
+        for (t in times) out.add(LyricLine(t, txt))
+    }
+    return out.sortedBy { it.timeMs }
+}
+
+// ---------------------------------------------------------------- más parsing
+
 fun parseTracks(json: String): List<Track> {
     val root = JSONObject(json)
     val arr: JSONArray = root.optJSONArray("tracks") ?: JSONArray()

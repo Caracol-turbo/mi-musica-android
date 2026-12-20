@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -60,6 +62,7 @@ fun FullPlayerScreen(
     base: String,
     state: PlayerUiState,
     coverUrl: String?,
+    onLyrics: () -> Unit,
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -101,6 +104,10 @@ fun FullPlayerScreen(
                     Icon(Icons.Rounded.KeyboardArrowDown, "Cerrar", tint = TextMain, modifier = Modifier.size(30.dp))
                 }
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = onLyrics) {
+                    Icon(Icons.Rounded.Mic, "Letra", tint = TextDim, modifier = Modifier.size(23.dp))
+                }
+                Spacer(Modifier.width(8.dp))
                 if (currentEntry != null) {
                     IconButton(onClick = { vm.toggleFavorite(currentEntry) }) {
                         Icon(
