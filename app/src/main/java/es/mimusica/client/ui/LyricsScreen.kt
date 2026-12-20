@@ -16,11 +16,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -52,6 +58,7 @@ import es.mimusica.client.data.Lyrics
 import es.mimusica.client.data.LyricLine
 import es.mimusica.client.data.parseLrc
 import es.mimusica.client.player.PlayerManager
+import es.mimusica.client.player.PlayerUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -194,6 +201,13 @@ fun LyricsScreen(
                 }
             }
         }
+
+        // mini reproductor al pie: controlar sin salir de la letra
+        LyricsMiniBar(
+            state = playerState,
+            coverUrl = coverUrl,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }
 
@@ -217,8 +231,9 @@ private fun SyncedLyrics(
     onSeek: (Long) -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    val lineH = remember { mutableStateMapOf<Int, Int>() }     // índice -> altura (estable al hacer scroll)
-    var initialDone by remember { mutableStateOf(false) }
+    // remember(lines): al cambiar de pista se reinician las medidas (nada de alturas obsoletas)
+    val lineH = remember(lines) { mutableStateMapOf<Int, Int>() }
+    var initialDone by remember(lines) { mutableStateOf(false) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val viewportH = constraints.maxHeight
@@ -226,6 +241,7 @@ private fun SyncedLyrics(
 
         LaunchedEffect(activeIdx, lineH.size) {
             if (lineH.size < lines.size || activeIdx < 0) return@LaunchedEffect  // espera a medir todas
+            if (scrollState.isScrollInProgress) return@LaunchedEffect            // el usuario hojea: no arrastrar
             var y = topPad
             for (i in 0 until activeIdx) y += lineH[i] ?: 0
             val target = (y + (lineH[activeIdx] ?: 0) / 2 - viewportH / 2).coerceAtLeast(0)
@@ -246,18 +262,32 @@ private fun SyncedLyrics(
             Spacer(Modifier.height(topPad.dp))
             lines.forEachIndexed { i, line ->
                 val active = i == activeIdx
-                Text(
-                    text = line.text.ifBlank { " " },
-                    color = if (active) Color.White else TextDim.copy(alpha = 0.5f),
-                    fontSize = if (active) 20.sp else 17.sp,
-                    lineHeight = if (active) 28.sp else 24.sp,
-                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                    modifier = Modifier
+                Row(
+                    Modifier
                         .fillMaxWidth()
                         .onGloballyPositioned { coords -> lineH[i] = coords.size.height }
                         .clickable { onSeek(line.timeMs) }
                         .padding(vertical = 7.dp),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // barrita de acento en la línea activa
+                    Box(
+                        Modifier
+                            .width(3.dp)
+                            .height(20.dp)
+                            .clip(RoundedCornerShape(1.5.dp))
+                            .then(if (active) Modifier.background(BrandGradient) else Modifier),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = line.text.ifBlank { " " },
+                        color = if (active) Color.White else TextDim.copy(alpha = 0.5f),
+                        fontSize = if (active) 20.sp else 17.sp,
+                        lineHeight = if (active) 28.sp else 24.sp,
+                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
             Spacer(Modifier.height((viewportH * 0.5f).toInt().coerceAtLeast(0).dp))
         }
@@ -276,5 +306,81 @@ private fun PlainLyrics(text: String) {
         Spacer(Modifier.height(26.dp))
         Text(text, color = TextDim.copy(alpha = 0.85f), fontSize = 14.5.sp, lineHeight = 25.sp)
         Spacer(Modifier.height(90.dp))
+    }
+}
+
+/** Mini reproductor al pie de la letra: progreso, anterior/play-siguiente. */
+@Composable
+private fun LyricsMiniBar(
+    state: PlayerUiState,
+    coverUrl: String?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(BgSoft),
+    ) {
+        // línea de progreso
+        val frac = if (state.durationMs > 0)
+            (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
+        else 0f
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(Color(0xFF2C2C3D)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(frac)
+                    .height(3.dp)
+                    .background(BrandGradient),
+            )
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CoverArt(coverUrl, modifier = Modifier.size(40.dp), shape = RoundedCornerShape(8.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    state.currentTitle ?: "—",
+                    color = TextMain,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    state.currentArtist ?: "",
+                    color = TextDim,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = { PlayerManager.prev() }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.SkipPrevious, "Anterior", tint = TextMain, modifier = Modifier.size(22.dp))
+            }
+            GradientIconButton(
+                onClick = { PlayerManager.togglePlayPause() },
+                size = 40,
+            ) {
+                Icon(
+                    imageVector = if (state.playing || state.buffering) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (state.playing) "Pausa" else "Reproducir",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(Modifier.width(2.dp))
+            IconButton(onClick = { PlayerManager.next() }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.SkipNext, "Siguiente", tint = TextMain, modifier = Modifier.size(22.dp))
+            }
+        }
     }
 }
